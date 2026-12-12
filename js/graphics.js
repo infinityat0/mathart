@@ -1,124 +1,102 @@
 "use strict";
 
-const fract =  Math.PI / 180;
+// L-system renderer.
+//
+// Symbols:
+//   F      draw a line forward
+//   +      turn right by `angle` degrees
+//   -      turn left by `angle` degrees
+//   A, B   rewritten by the A/B rules at each step; otherwise ignored
+//
+// Example (Hilbert curve): axiom "A", A -> "-BF+AFA+FB-", B -> "+AF-BFB-FA+", angle 90.
+
+const DEG_TO_RAD = Math.PI / 180;
 
 class Settings {
-  constructor(start, depth, color, strokeLength) {
-    this.start = start ?? [200, 500];
-    this.depth = depth ?? 10;
-    this.color = color ?? "#000000";
-    this.length = strokeLength ?? (1000 / Math.pow(2, (depth || 10)));
+  constructor(start = [200, 500], depth = 10, color = "#000000", length) {
+    this.start = start;
+    this.depth = depth;
+    this.color = color;
+    this.length = length ?? 1000 / Math.pow(2, depth);
   }
 }
 
-class Params {
-  constructor(axiom, aTransform, bTransform, angle) {
-    this.axiom = axiom.split("");
-    this.aTransform = aTransform.split("");
-    this.bTransform = bTransform.split("");
-    this.angle = angle;
-    this.cos = Math.cos(angle)
+class Rules {
+  constructor(axiom, aRule, bRule, angle) {
+    this.axiom = axiom;
+    this.rules = { A: aRule, B: bRule };
+    this.angle = angle; // degrees
   }
 }
 
-class Graphics {
-  static drawLine(context, start, length, angle, color) {
-    let end = [start[0] + length * Math.cos(angle), start[1] + length * Math.sin(angle)];
-    context.beginPath();
-    context.moveTo(start[0], start[1]);
-    context.lineTo(end[0], end[1]);
-    context.strokeStyle = color;
-    context.stroke();
-    return end;
-  }
-}
-
-class LTransforms {
-  constructor(context, settings, params) {
+class LSystem {
+  constructor(context, settings, rules) {
     this.context = context;
     this.settings = settings;
-    this.params = params;
+    this.rules = rules;
   }
-  
-  makeSequence(settings, params) {
-    function compileSeq(sequence, aTrans, bTrans, depth) {
-      if (depth == 0) return sequence;
-      else {
-        let newSequence = new Array();
-        for (let letter of sequence) {
-          switch(letter) {
-            case 'A': Array.prototype.push.apply(newSequence, aTrans); break;
-            case 'B': Array.prototype.push.apply(newSequence, bTrans); break;
-            default : newSequence.push(letter); 
-          }
-        }
-        return compileSeq(newSequence, aTrans, bTrans, depth -1);
-      } 
-    }
 
-    return compileSeq(params.axiom, params.aTransform, params.bTransform, settings.depth);
+  // Apply the rewrite rules `depth` times to the axiom.
+  expand() {
+    let sequence = this.rules.axiom;
+    for (let i = 0; i < this.settings.depth; i++) {
+      let next = "";
+      for (const symbol of sequence) {
+        next += this.rules.rules[symbol] ?? symbol;
+      }
+      sequence = next;
+    }
+    return sequence;
   }
-  
-  makeAngles(angle) {
-    let angles = new Array(), start = -10, end = 10;
-    for (let i = start; i <= end; i++) {
-      angles.push(i * angle * fract);
-    }
-    return angles;
-  } 
 
-  finalRender(context, sequence, settings, params) {
-    let angles = this.makeAngles(params.angle),
-        angleIndex = Math.floor(angles.length / 2 ),
-        start = settings.start;
+  // Walk the sequence with a turtle and stroke the result as one path.
+  draw(sequence) {
+    const { context, settings } = this;
+    const turn = this.rules.angle * DEG_TO_RAD;
+    let [x, y] = settings.start;
+    let heading = 0; // radians; 0 points right, positive turns clockwise on canvas
 
-    for (let letter of sequence) {
-      switch(letter) {
-        // Move forward for both the cases
-        case 'F':
-          start = Graphics.drawLine(
-            context, start, settings.length, angles[angleIndex], settings.color);
+    context.beginPath();
+    context.moveTo(x, y);
+    for (const symbol of sequence) {
+      switch (symbol) {
+        case "F":
+          x += settings.length * Math.cos(heading);
+          y += settings.length * Math.sin(heading);
+          context.lineTo(x, y);
           break;
-        // turn right
-        case '+': angleIndex += 1; break;
-        // turn left
-        case '-': angleIndex -= 1; break;
-        // do nothing 
-        default: 
+        case "+": heading += turn; break;
+        case "-": heading -= turn; break;
       }
     }
+    context.strokeStyle = settings.color;
+    context.stroke();
   }
 
   render() {
     try {
-      let sequence = this.makeSequence(this.settings, this.params);
-      this.finalRender(this.context, sequence, this.settings, this.params);
-    } catch(error) {
-      alert("failed to render");
-      console.log("failed to render: " + error);
+      this.draw(this.expand());
+    } catch (error) {
+      console.error("Failed to render L-system:", error);
     }
   }
-
 }
 
 class Page {
   render() {
-    let canvas = document.getElementById('canvas'),
-        context = canvas.getContext('2d');
-
+    const value = (id) => document.getElementById(id).value;
+    const canvas = document.getElementById("canvas");
+    const context = canvas.getContext("2d");
     context.clearRect(0, 0, canvas.width, canvas.height);
-    let startX = Number(document.getElementById('startX').value),
-        startY = Number(document.getElementById('startY').value),
-        slider = document.getElementById('slider').value,
-        color  = document.getElementById('strike-color').value,
-        length = Number(document.getElementById('strike-length').value),
-        axiom = document.getElementById('axiom').value,
-        aTrans = document.getElementById('a-transform').value,
-        bTrans = document.getElementById('b-transform').value,
-        angle = Number(document.getElementById('angle').value);
 
-    let settings = new Settings([startX, startY], slider, color, length);
-    let params = new Params(axiom, aTrans, bTrans, angle);
-    new LTransforms(context, settings, params).render();
+    const settings = new Settings(
+      [Number(value("startX")), Number(value("startY"))],
+      Number(value("slider")),
+      value("strike-color"),
+      Number(value("strike-length")));
+    const rules = new Rules(
+      value("axiom"), value("a-transform"), value("b-transform"), Number(value("angle")));
+
+    new LSystem(context, settings, rules).render();
   }
 }
